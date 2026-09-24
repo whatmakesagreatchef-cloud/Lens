@@ -1,0 +1,8 @@
+anthropic>=1.8.0
+opencv-python>=4.9
+pillow>=10.0
+python-dotenv>=1.0
+# Windows only: reads real webcam names (e.g. "OBS Virtual Camera")
+pygrabber>=0.2; sys_platform == "win32"
+# For running the automated tests
+pytest>=8.0
