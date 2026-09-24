@@ -6,11 +6,12 @@ import time
 import pytest
 
 tk = pytest.importorskip("tkinter")
+ctk = pytest.importorskip("customtkinter")
 
 from chef_vision.camera import CameraManager, CameraRegistry
 from chef_vision.config import Settings
 from chef_vision.speech.tts import NullSpeaker
-from chef_vision.ui.app import ChefVisionApp
+from chef_vision.ui.app import ChefVisionApp, configure_appearance
 
 from tests.fakes import FakeProvider, RecordingVision
 
@@ -20,7 +21,8 @@ def root():
     if os.name != "nt" and not os.environ.get("DISPLAY"):
         pytest.skip("no display available")
     try:
-        root = tk.Tk()
+        configure_appearance()
+        root = ctk.CTk()
     except tk.TclError:
         pytest.skip("cannot open a window")
     yield root
@@ -55,24 +57,23 @@ def test_full_ask_loop(root):
                         NullSpeaker(), lambda s: vision)
 
     assert pump_until(root, lambda: app._photo is not None), "preview should show frames"
-    assert app.camera_box.cget("values") == ("Fake 0", "Fake 1")
+    assert list(app.camera_menu.cget("values")) == ["Fake 0", "Fake 1"]
 
     # quick action
     app.action_buttons[2].invoke()
-    assert app.activity.cget("text").startswith("●")  # analysing indicator shown
+    assert "ANALYSING" in app.activity.cget("text")  # analysing indicator shown
     assert pump_until(root, lambda: not app._busy)
-    assert "six plated portions" in app.response.get("1.0", "end")
+    assert "six plated portions" in app.response_text()
     assert vision.calls[0][1].startswith("How many portions")
 
     # typed question
-    app.question_var.set("Is anything missing?")
+    app.question_entry.insert(0, "Is anything missing?")
     app.ask_button.invoke()
     assert pump_until(root, lambda: len(vision.calls) == 2 and not app._busy)
     assert vision.calls[1][1] == "Is anything missing?"
 
     # switch camera
-    app.camera_box.current(1)
-    app._on_camera_chosen()
+    app._on_camera_chosen("Fake 1")
     assert manager.camera.id == "fake:1"
 
     # no frames are sent without a button press
@@ -88,6 +89,6 @@ def test_no_camera_message(root):
                         CameraManager(registry.create_source), NullSpeaker(), lambda s: vision)
     assert pump_until(root, lambda: not app._refreshing)
     app.ask("What can you see?")
-    assert "can't see anything" in app.response.get("1.0", "end")
+    assert "can't see anything" in app.response_text()
     assert vision.calls == []
     app.close()

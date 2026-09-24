@@ -7,9 +7,9 @@ import queue
 import sys
 import threading
 import tkinter as tk
-from tkinter import ttk
 from typing import Callable
 
+import customtkinter as ctk
 import cv2
 from PIL import Image, ImageTk
 
@@ -24,13 +24,25 @@ from chef_vision.vision import VisionError, VisionProvider
 log = logging.getLogger(__name__)
 
 PREVIEW_INTERVAL_MS = 33
+PULSE_INTERVAL_MS = 450
 MAX_FRAME_AGE = 2.0  # seconds; older frames count as "no picture"
+ASK_LABEL = "ASK CHEF VISION"
+NO_CAMERAS = "No cameras found"
+
+# Small symbol shown before each quick-action label.
+QUICK_ICONS = ("◉", "☰", "▦", "✿", "➜")
+
+
+def configure_appearance() -> None:
+    """Call once before creating the window."""
+    ctk.set_appearance_mode("dark")
+    ctk.set_default_color_theme("dark-blue")
 
 
 class ChefVisionApp:
     def __init__(
         self,
-        root: tk.Tk,
+        root: ctk.CTk,
         settings: Settings,
         registry: CameraRegistry,
         camera: CameraManager,
@@ -48,13 +60,12 @@ class ChefVisionApp:
         self._cameras: list[CameraInfo] = []
         self._events: queue.Queue = queue.Queue()
         self._busy = False
+        self._pulse_on = False
         self._refreshing = False
         self._photo: ImageTk.PhotoImage | None = None
         self._closed = False
 
         self.speak_var = tk.BooleanVar(value=settings.speak and speaker.available)
-        self.question_var = tk.StringVar()
-        self.camera_var = tk.StringVar()
 
         self._build_window()
         self._show_startup_message()
@@ -65,246 +76,325 @@ class ChefVisionApp:
     def _build_window(self) -> None:
         root = self.root
         root.title(f"Chef Vision {__version__}")
-        root.configure(bg=t.BG)
-        root.minsize(1000, 680)
-        root.geometry("1360x860")
+        root.configure(fg_color=t.BG)
+        root.minsize(1100, 720)
+        root.geometry("1440x900")
         if sys.platform.startswith("win"):
-            try:
-                root.state("zoomed")
-            except tk.TclError:
-                pass
+            # CustomTkinter needs the window to exist before maximising.
+            root.after(50, lambda: root.state("zoomed"))
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<Escape>", lambda _e: self.stop_speaking())
 
-        style = ttk.Style(root)
-        style.theme_use("clam")
-        style.configure(
-            "Chef.TCombobox",
-            fieldbackground=t.PANEL_LIGHT,
-            background=t.PANEL_LIGHT,
-            foreground=t.TEXT,
-            arrowcolor=t.TEXT,
-            padding=8,
+        root.grid_columnconfigure(0, weight=1)
+        root.grid_rowconfigure(1, weight=1)
+
+        self._build_header()
+
+        body = ctk.CTkFrame(root, fg_color="transparent")
+        body.grid(row=1, column=0, sticky="nsew", padx=24, pady=(4, 24))
+        body.grid_columnconfigure(0, weight=11, uniform="cols")
+        body.grid_columnconfigure(1, weight=9, uniform="cols")
+        body.grid_rowconfigure(0, weight=1)
+
+        self._build_camera_card(body)
+
+        right = ctk.CTkFrame(body, fg_color="transparent")
+        right.grid(row=0, column=1, sticky="nsew", padx=(16, 0))
+        right.grid_columnconfigure(0, weight=1)
+        right.grid_rowconfigure(2, weight=1)
+        self._build_quick_actions(right)
+        self._build_ask_card(right)
+        self._build_response_card(right)
+
+    def _card(self, parent, **grid) -> ctk.CTkFrame:
+        card = ctk.CTkFrame(
+            parent, fg_color=t.SURFACE, corner_radius=t.RADIUS, border_width=1, border_color=t.BORDER
         )
-        style.map(
-            "Chef.TCombobox",
-            fieldbackground=[("readonly", t.PANEL_LIGHT)],
-            foreground=[("readonly", t.TEXT)],
-            selectbackground=[("readonly", t.PANEL_LIGHT)],
-            selectforeground=[("readonly", t.TEXT)],
+        card.grid(**grid)
+        return card
+
+    def _section_title(self, parent, text: str) -> ctk.CTkLabel:
+        return ctk.CTkLabel(parent, text=text, font=t.font(13, "bold"), text_color=t.MUTED)
+
+    def _build_header(self) -> None:
+        header = ctk.CTkFrame(self.root, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", padx=24, pady=(20, 14))
+        header.grid_columnconfigure(1, weight=1)
+
+        brand = ctk.CTkFrame(header, fg_color="transparent")
+        brand.grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(
+            brand,
+            text="◉",
+            width=46,
+            height=46,
+            corner_radius=12,
+            fg_color=t.ACCENT,
+            text_color=t.ON_ACCENT,
+            font=t.font(24, "bold"),
+        ).grid(row=0, column=0, rowspan=2, padx=(0, 14))
+        ctk.CTkLabel(brand, text="CHEF VISION", font=t.font(24, "bold"), text_color=t.TEXT).grid(
+            row=0, column=1, sticky="sw"
         )
-        root.option_add("*TCombobox*Listbox.font", t.BODY_FONT)
-        root.option_add("*TCombobox*Listbox.background", t.PANEL_LIGHT)
-        root.option_add("*TCombobox*Listbox.foreground", t.TEXT)
-        style.configure("Chef.Vertical.TScrollbar", background=t.PANEL_LIGHT, troughcolor=t.PANEL)
+        ctk.CTkLabel(
+            brand,
+            text=f"AI eyes for your kitchen  ·  v{__version__}",
+            font=t.font(12),
+            text_color=t.MUTED,
+        ).grid(row=1, column=1, sticky="nw")
 
-        root.columnconfigure(0, weight=1)
-        root.rowconfigure(1, weight=1)
-
-        # Header ------------------------------------------------------------
-        header = tk.Frame(root, bg=t.BG)
-        header.grid(row=0, column=0, sticky="ew", padx=20, pady=(14, 6))
-        header.columnconfigure(1, weight=1)
-        tk.Label(header, text="CHEF VISION", font=t.TITLE_FONT, bg=t.BG, fg=t.TEXT).grid(
-            row=0, column=0, sticky="w"
+        right = ctk.CTkFrame(header, fg_color="transparent")
+        right.grid(row=0, column=2, sticky="e")
+        ctk.CTkLabel(
+            right,
+            text="🔒  Photos are only sent when you ask",
+            font=t.font(12),
+            text_color=t.SUBTLE,
+        ).grid(row=0, column=0, padx=(0, 16))
+        self.activity = ctk.CTkLabel(
+            right,
+            text="●  READY",
+            height=38,
+            corner_radius=19,
+            fg_color=t.GREEN_BG,
+            text_color=t.GREEN,
+            font=t.font(14, "bold"),
+            padx=18,
         )
-        tk.Label(
-            header,
-            text="Camera stays on this computer. One photo is sent only when you ask.",
-            font=(t.FONT, 11),
-            bg=t.BG,
-            fg=t.MUTED,
-        ).grid(row=0, column=1, sticky="w", padx=20)
-        self.activity = tk.Label(
-            header, text="READY", font=t.STATUS_FONT, bg=t.OK, fg="#08130b", padx=18, pady=6
+        self.activity.grid(row=0, column=1)
+
+    def _build_camera_card(self, body) -> None:
+        card = self._card(body, row=0, column=0, sticky="nsew")
+        self.camera_card = card
+        card.grid_columnconfigure(0, weight=1)
+        card.grid_rowconfigure(1, weight=1)
+
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.grid(row=0, column=0, sticky="ew", padx=t.PAD, pady=(t.PAD, 12))
+        top.grid_columnconfigure(0, weight=1)
+        self._section_title(top, "LIVE CAMERA").grid(row=0, column=0, sticky="w")
+
+        self.camera_menu = ctk.CTkOptionMenu(
+            top,
+            values=["Searching..."],
+            command=self._on_camera_chosen,
+            width=300,
+            height=40,
+            corner_radius=t.RADIUS_SMALL,
+            fg_color=t.SURFACE_2,
+            button_color=t.SURFACE_2,
+            button_hover_color=t.SURFACE_3,
+            text_color=t.TEXT,
+            dropdown_fg_color=t.SURFACE_2,
+            dropdown_hover_color=t.SURFACE_3,
+            dropdown_text_color=t.TEXT,
+            font=t.font(14),
+            dropdown_font=t.font(14),
+            dynamic_resizing=False,
         )
-        self.activity.grid(row=0, column=2, sticky="e")
-
-        body = tk.Frame(root, bg=t.BG)
-        body.grid(row=1, column=0, sticky="nsew", padx=20, pady=(6, 18))
-        body.columnconfigure(0, weight=5, uniform="cols")
-        body.columnconfigure(1, weight=4, uniform="cols")
-        body.rowconfigure(0, weight=1)
-
-        self._build_camera_panel(body)
-        self._build_assistant_panel(body)
-
-    def _button(
-        self, parent, text, command, bg, active, font=t.BUTTON_FONT, fg=t.TEXT, pady=10, padx=14
-    ):
-        return tk.Button(
-            parent,
-            text=text,
-            command=command,
-            font=font,
-            bg=bg,
-            fg=fg,
-            activebackground=active,
-            activeforeground=fg,
-            disabledforeground="#6b7280",
-            relief="flat",
-            bd=0,
-            cursor="hand2",
-            highlightthickness=0,
-            pady=pady,
-            padx=padx,
+        self.camera_menu.grid(row=0, column=1, padx=(12, 8))
+        self.refresh_button = ctk.CTkButton(
+            top,
+            text="⟳  Refresh cameras",
+            command=self.refresh_cameras,
+            width=170,
+            height=40,
+            corner_radius=t.RADIUS_SMALL,
+            fg_color=t.SURFACE_2,
+            hover_color=t.SURFACE_3,
+            text_color=t.TEXT,
+            font=t.font(14, "bold"),
         )
+        self.refresh_button.grid(row=0, column=2)
 
-    def _build_camera_panel(self, body: tk.Frame) -> None:
-        panel = tk.Frame(body, bg=t.PANEL, padx=14, pady=14)
-        panel.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
-        panel.columnconfigure(0, weight=1)
-        panel.rowconfigure(2, weight=1)
-
-        tk.Label(panel, text="LIVE CAMERA", font=t.HEADING_FONT, bg=t.PANEL, fg=t.MUTED).grid(
-            row=0, column=0, sticky="w"
+        # Rounded black frame holding the video. Its border glows amber while
+        # a photo is being analysed.
+        self.preview_frame = ctk.CTkFrame(
+            card, fg_color=t.PREVIEW_BG, corner_radius=t.RADIUS_SMALL,
+            border_width=3, border_color=t.PREVIEW_BG,
         )
-
-        controls = tk.Frame(panel, bg=t.PANEL)
-        controls.grid(row=1, column=0, sticky="ew", pady=(8, 10))
-        controls.columnconfigure(0, weight=1)
-        self.camera_box = ttk.Combobox(
-            controls,
-            textvariable=self.camera_var,
-            state="readonly",
-            style="Chef.TCombobox",
-            font=t.BODY_FONT,
-        )
-        self.camera_box.grid(row=0, column=0, sticky="ew", padx=(0, 10))
-        self.camera_box.bind("<<ComboboxSelected>>", self._on_camera_chosen)
-        self.refresh_button = self._button(
-            controls, "REFRESH CAMERAS", self.refresh_cameras, t.PANEL_LIGHT, "#323a45", pady=6
-        )
-        self.refresh_button.grid(row=0, column=1)
-
-        # The border of this frame turns red while a photo is being analysed.
-        self.preview_border = tk.Frame(panel, bg=t.PANEL, padx=4, pady=4)
-        self.preview_border.grid(row=2, column=0, sticky="nsew")
-        self.preview_border.columnconfigure(0, weight=1)
-        self.preview_border.rowconfigure(0, weight=1)
-        self.preview_area = tk.Frame(self.preview_border, bg="black")
-        self.preview_area.grid(row=0, column=0, sticky="nsew")
+        self.preview_frame.grid(row=1, column=0, sticky="nsew", padx=t.PAD)
+        self.preview_frame.grid_columnconfigure(0, weight=1)
+        self.preview_frame.grid_rowconfigure(0, weight=1)
+        self.preview_area = tk.Frame(self.preview_frame, bg=t.PREVIEW_BG, highlightthickness=0)
+        self.preview_area.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
         self.preview_area.grid_propagate(False)
         self.preview = tk.Label(
-            self.preview_area, bg="black", fg=t.MUTED, font=t.HEADING_FONT, text="Starting camera..."
+            self.preview_area,
+            bg=t.PREVIEW_BG,
+            fg=t.MUTED,
+            font=(t.FAMILY, 15),
+            text="Starting camera...",
+            justify="center",
         )
         self.preview.place(relx=0.5, rely=0.5, anchor="center")
 
-        self.camera_status = tk.Label(panel, text="", font=t.BODY_FONT, bg=t.PANEL, fg=t.MUTED)
-        self.camera_status.grid(row=3, column=0, sticky="w", pady=(8, 0))
-
-    def _build_assistant_panel(self, body: tk.Frame) -> None:
-        panel = tk.Frame(body, bg=t.PANEL, padx=14, pady=14)
-        panel.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
-        panel.columnconfigure(0, weight=1)
-        panel.rowconfigure(7, weight=1)
-
-        tk.Label(panel, text="QUICK ACTIONS", font=t.HEADING_FONT, bg=t.PANEL, fg=t.MUTED).grid(
-            row=0, column=0, sticky="w"
+        # Badge in the corner of the video: LIVE / ANALYSING / OFFLINE
+        self.preview_badge = ctk.CTkLabel(
+            self.preview_frame,
+            text="",
+            height=30,
+            corner_radius=15,
+            fg_color=t.SURFACE_2,
+            bg_color=t.PREVIEW_BG,
+            text_color=t.TEXT,
+            font=t.font(12, "bold"),
+            padx=12,
         )
-        quick = tk.Frame(panel, bg=t.PANEL)
-        quick.grid(row=1, column=0, sticky="ew", pady=(8, 12))
-        quick.columnconfigure((0, 1), weight=1, uniform="quick")
-        self.action_buttons: list[tk.Button] = []
-        for i, action in enumerate(QUICK_ACTIONS):
-            button = self._button(
-                quick, action.label, lambda a=action: self.ask(a.prompt), t.QUICK, t.QUICK_ACTIVE,
-                pady=12, padx=4,
+        self.preview_badge.place(x=24, y=24)
+
+        self.camera_status = ctk.CTkLabel(card, text="", font=t.font(13), text_color=t.MUTED)
+        self.camera_status.grid(row=2, column=0, sticky="w", padx=t.PAD + 2, pady=(10, 14))
+
+    def _build_quick_actions(self, parent) -> None:
+        card = self._card(parent, row=0, column=0, sticky="ew")
+        card.grid_columnconfigure((0, 1), weight=1, uniform="quick")
+        self._section_title(card, "QUICK ACTIONS").grid(
+            row=0, column=0, columnspan=2, sticky="w", padx=t.PAD, pady=(t.PAD, 10)
+        )
+        self.action_buttons: list[ctk.CTkButton] = []
+        last = len(QUICK_ACTIONS) - 1
+        for i, (action, icon) in enumerate(zip(QUICK_ACTIONS, QUICK_ICONS)):
+            button = ctk.CTkButton(
+                card,
+                text=f"{icon}   {action.label}",
+                command=lambda a=action: self.ask(a.prompt),
+                height=52,
+                corner_radius=t.RADIUS_SMALL,
+                fg_color=t.SURFACE_2,
+                hover_color=t.SURFACE_3,
+                border_width=1,
+                border_color=t.BORDER,
+                text_color=t.TEXT,
+                text_color_disabled=t.SUBTLE,
+                font=t.font(14, "bold"),
+                anchor="w",
             )
-            last_alone = i == len(QUICK_ACTIONS) - 1 and i % 2 == 0
+            alone = i == last and i % 2 == 0
+            left = t.PAD if (i % 2 == 0) else 5
+            right = t.PAD if (i % 2 == 1 or alone) else 5
             button.grid(
-                row=i // 2, column=i % 2, columnspan=2 if last_alone else 1,
-                sticky="ew", padx=3, pady=3,
+                row=1 + i // 2,
+                column=i % 2,
+                columnspan=2 if alone else 1,
+                sticky="ew",
+                padx=(left, right),
+                pady=(0, t.PAD if i == last else 10),
             )
             self.action_buttons.append(button)
 
-        tk.Label(panel, text="ASK CHEF VISION:", font=t.HEADING_FONT, bg=t.PANEL, fg=t.MUTED).grid(
-            row=2, column=0, sticky="w"
+    def _build_ask_card(self, parent) -> None:
+        card = self._card(parent, row=1, column=0, sticky="ew", pady=16)
+        card.grid_columnconfigure(0, weight=1)
+        self._section_title(card, "ASK CHEF VISION").grid(
+            row=0, column=0, sticky="w", padx=t.PAD, pady=(t.PAD, 10)
         )
-        self.question_entry = tk.Entry(
-            panel,
-            textvariable=self.question_var,
-            font=t.ENTRY_FONT,
-            bg=t.PANEL_LIGHT,
-            fg=t.TEXT,
-            insertbackground=t.TEXT,
-            relief="flat",
-            highlightthickness=0,
+        self.question_entry = ctk.CTkEntry(
+            card,
+            placeholder_text="e.g.  Is anything missing from this station?",
+            height=54,
+            corner_radius=t.RADIUS_SMALL,
+            fg_color=t.SURFACE_2,
+            border_color=t.BORDER,
+            border_width=1,
+            text_color=t.TEXT,
+            placeholder_text_color=t.SUBTLE,
+            font=t.font(17),
         )
-        self.question_entry.grid(row=3, column=0, sticky="ew", pady=(6, 10), ipady=10)
-        self.question_entry.bind("<Return>", lambda _e: self.ask(self.question_var.get()))
+        self.question_entry.grid(row=1, column=0, sticky="ew", padx=t.PAD)
+        self.question_entry.bind("<Return>", lambda _e: self.ask(self.question_entry.get()))
 
-        self.ask_button = self._button(
-            panel,
-            "ASK CHEF VISION",
-            lambda: self.ask(self.question_var.get()),
-            t.ACCENT,
-            t.ACCENT_ACTIVE,
-            font=t.BIG_BUTTON_FONT,
-            fg="#1a1204",
-            pady=16,
+        self.ask_button = ctk.CTkButton(
+            card,
+            text=ASK_LABEL,
+            command=lambda: self.ask(self.question_entry.get()),
+            height=64,
+            corner_radius=t.RADIUS_SMALL,
+            fg_color=t.ACCENT,
+            hover_color=t.ACCENT_HOVER,
+            text_color=t.ON_ACCENT,
+            text_color_disabled="#6B5424",
+            font=t.font(20, "bold"),
         )
-        self.ask_button.grid(row=4, column=0, sticky="ew")
+        self.ask_button.grid(row=2, column=0, sticky="ew", padx=t.PAD, pady=(12, t.PAD))
         self.action_buttons.append(self.ask_button)
 
-        tk.Label(
-            panel, text="CHEF VISION RESPONSE:", font=t.HEADING_FONT, bg=t.PANEL, fg=t.MUTED
-        ).grid(row=5, column=0, sticky="w", pady=(16, 0))
-        self.response_meta = tk.Label(panel, text="", font=(t.FONT, 12), bg=t.PANEL, fg=t.MUTED)
-        self.response_meta.grid(row=6, column=0, sticky="w")
+    def _build_response_card(self, parent) -> None:
+        card = self._card(parent, row=2, column=0, sticky="nsew")
+        card.grid_columnconfigure(0, weight=1)
+        card.grid_rowconfigure(3, weight=1)
 
-        response_frame = tk.Frame(panel, bg=t.PANEL_LIGHT)
-        response_frame.grid(row=7, column=0, sticky="nsew", pady=(6, 10))
-        response_frame.columnconfigure(0, weight=1)
-        response_frame.rowconfigure(0, weight=1)
-        self.response = tk.Text(
-            response_frame,
-            font=t.RESPONSE_FONT,
-            bg=t.PANEL_LIGHT,
-            fg=t.TEXT,
+        self._section_title(card, "CHEF VISION RESPONSE").grid(
+            row=0, column=0, sticky="w", padx=t.PAD, pady=(t.PAD, 0)
+        )
+        self.response_meta = ctk.CTkLabel(
+            card, text="", font=t.font(12), text_color=t.SUBTLE, anchor="w", justify="left"
+        )
+        self.response_meta.grid(row=1, column=0, sticky="ew", padx=t.PAD)
+
+        self.progress = ctk.CTkProgressBar(
+            card, mode="indeterminate", height=4, corner_radius=2,
+            fg_color=t.SURFACE, progress_color=t.ACCENT,
+        )
+        self.progress.grid(row=2, column=0, sticky="ew", padx=t.PAD, pady=(6, 0))
+        self.progress.grid_remove()
+
+        self.response = ctk.CTkTextbox(
+            card,
+            font=t.font(20),
+            fg_color="transparent",
+            text_color=t.TEXT,
             wrap="word",
-            relief="flat",
-            highlightthickness=0,
-            padx=14,
-            pady=12,
-            height=6,
-            state="disabled",
-            cursor="arrow",
+            border_width=0,
+            height=120,
+            scrollbar_button_color=t.SURFACE_2,
+            scrollbar_button_hover_color=t.SURFACE_3,
         )
-        self.response.grid(row=0, column=0, sticky="nsew")
-        scroll = ttk.Scrollbar(
-            response_frame, command=self.response.yview, style="Chef.Vertical.TScrollbar"
-        )
-        scroll.grid(row=0, column=1, sticky="ns")
-        self.response.configure(yscrollcommand=scroll.set)
+        self.response.grid(row=3, column=0, sticky="nsew", padx=(t.PAD - 6, 8), pady=(4, 4))
+        self.response.configure(state="disabled")
 
-        speech_row = tk.Frame(panel, bg=t.PANEL)
-        speech_row.grid(row=8, column=0, sticky="ew")
-        tk.Checkbutton(
-            speech_row,
+        footer = ctk.CTkFrame(card, fg_color="transparent")
+        footer.grid(row=4, column=0, sticky="ew", padx=t.PAD, pady=(0, t.PAD - 4))
+        footer.grid_columnconfigure(0, weight=1)
+        self.speak_switch = ctk.CTkSwitch(
+            footer,
             text="Read answers aloud",
             variable=self.speak_var,
             command=self._on_speak_toggled,
-            font=t.BODY_FONT,
-            bg=t.PANEL,
-            fg=t.TEXT,
-            selectcolor=t.PANEL_LIGHT,
-            activebackground=t.PANEL,
-            activeforeground=t.TEXT,
-            highlightthickness=0,
+            font=t.font(14),
+            text_color=t.TEXT,
+            progress_color=t.ACCENT,
+            button_color=t.TEXT,
+            button_hover_color="#FFFFFF",
+            fg_color=t.SURFACE_3,
             state="normal" if self.speaker.available else "disabled",
-        ).pack(side="left")
-        self._button(
-            speech_row, "STOP SPEAKING", self.stop_speaking, t.PANEL_LIGHT, "#323a45", pady=6
-        ).pack(side="right")
+        )
+        self.speak_switch.grid(row=0, column=0, sticky="w")
+        ctk.CTkButton(
+            footer,
+            text="■  Stop speaking",
+            command=self.stop_speaking,
+            width=150,
+            height=38,
+            corner_radius=t.RADIUS_SMALL,
+            fg_color="transparent",
+            hover_color=t.SURFACE_2,
+            border_width=1,
+            border_color=t.SURFACE_3,
+            text_color=t.TEXT,
+            font=t.font(13, "bold"),
+        ).grid(row=0, column=1, sticky="e")
 
     # ----------------------------------------------------------------- helpers
     def _set_response(self, text: str, meta: str = "", colour: str = t.TEXT) -> None:
-        self.response.configure(state="normal", fg=colour)
+        self.response.configure(state="normal", text_color=colour)
         self.response.delete("1.0", "end")
         self.response.insert("1.0", text)
         self.response.configure(state="disabled")
         self.response_meta.configure(text=meta)
+
+    def response_text(self) -> str:
+        return self.response.get("1.0", "end").strip()
 
     def _show_startup_message(self) -> None:
         if self.settings.provider == "anthropic" and not self.settings.anthropic_api_key:
@@ -312,12 +402,12 @@ class ChefVisionApp:
                 "No AI key set up yet. The camera works, but to get answers: copy the file "
                 ".env.example, rename the copy to .env, paste your Anthropic API key after "
                 "ANTHROPIC_API_KEY= and restart Chef Vision. See README.md for help.",
-                colour=t.WARN,
+                colour=t.AMBER,
             )
         else:
             self._set_response(
-                "Point the camera at your station, then press a quick action or type a "
-                "question and press ASK CHEF VISION."
+                "Point the camera at your station, then tap a quick action or type a "
+                "question and press Ask Chef Vision."
             )
 
     def _set_busy(self, busy: bool) -> None:
@@ -326,18 +416,36 @@ class ChefVisionApp:
         for button in self.action_buttons:
             button.configure(state=state)
         if busy:
-            self.activity.configure(text="● ANALYSING IMAGE…", bg=t.BUSY, fg="white")
-            self.preview_border.configure(bg=t.BUSY)
+            self.ask_button.configure(text="ANALYSING…")
+            self.preview_frame.configure(border_color=t.ACCENT)
+            self.progress.grid()
+            self.progress.start()
+            self._pulse()
         else:
-            self.activity.configure(text="READY", bg=t.OK, fg="#08130b")
-            self.preview_border.configure(bg=t.PANEL)
+            self.ask_button.configure(text=ASK_LABEL)
+            self.preview_frame.configure(border_color=t.PREVIEW_BG)
+            self.progress.stop()
+            self.progress.grid_remove()
+            self.activity.configure(text="●  READY", fg_color=t.GREEN_BG, text_color=t.GREEN)
+
+    def _pulse(self) -> None:
+        """Blink the header badge while a photo is being analysed."""
+        if not self._busy or self._closed:
+            return
+        self._pulse_on = not self._pulse_on
+        self.activity.configure(
+            text="●  ANALYSING IMAGE" if self._pulse_on else "○  ANALYSING IMAGE",
+            fg_color=t.AMBER_BG,
+            text_color=t.AMBER,
+        )
+        self.root.after(PULSE_INTERVAL_MS, self._pulse)
 
     # ----------------------------------------------------------------- cameras
     def refresh_cameras(self) -> None:
         if self._refreshing:
             return
         self._refreshing = True
-        self.refresh_button.configure(state="disabled", text="SEARCHING...")
+        self.refresh_button.configure(state="disabled", text="Searching…")
         in_use = {self.camera.camera.id} if self.camera.camera else set()
 
         def work() -> None:
@@ -352,33 +460,31 @@ class ChefVisionApp:
 
     def _apply_camera_list(self, cameras: list[CameraInfo]) -> None:
         self._refreshing = False
-        self.refresh_button.configure(state="normal", text="REFRESH CAMERAS")
+        self.refresh_button.configure(state="normal", text="⟳  Refresh cameras")
         self._cameras = cameras
-        self.camera_box.configure(values=[c.label for c in cameras])
         log.info("Cameras found: %s", [c.label for c in cameras])
 
         if not cameras:
             self.camera.select(None)
-            self.camera_var.set("")
-            self.camera_box.set("No cameras found")
+            self.camera_menu.configure(values=[NO_CAMERAS])
+            self.camera_menu.set(NO_CAMERAS)
             return
 
+        self.camera_menu.configure(values=[c.label for c in cameras])
         current = self.camera.camera
         match = next((c for c in cameras if current and c.id == current.id), None)
         if match is not None:
-            self.camera_var.set(match.label)  # keep the camera that's running
+            self.camera_menu.set(match.label)  # keep the camera that's running
         else:
             self._select_camera(cameras[0])
 
-    def _on_camera_chosen(self, _event=None) -> None:
-        index = self.camera_box.current()
-        if 0 <= index < len(self._cameras):
-            chosen = self._cameras[index]
-            if not self.camera.camera or chosen.id != self.camera.camera.id:
-                self._select_camera(chosen)
+    def _on_camera_chosen(self, label: str) -> None:
+        chosen = next((c for c in self._cameras if c.label == label), None)
+        if chosen is not None and (not self.camera.camera or chosen.id != self.camera.camera.id):
+            self._select_camera(chosen)
 
     def _select_camera(self, info: CameraInfo) -> None:
-        self.camera_var.set(info.label)
+        self.camera_menu.set(info.label)
         self.camera.select(info)
 
     # ------------------------------------------------------------ asking the AI
@@ -400,17 +506,17 @@ class ChefVisionApp:
             self._set_response(
                 "I can't see anything right now. Make sure a camera is selected and the live "
                 "preview is showing, then try again.",
-                colour=t.WARN,
+                colour=t.AMBER,
             )
             return
         try:
             assistant = self._get_assistant()
         except VisionError as exc:
-            self._set_response(str(exc), colour=t.WARN)
+            self._set_response(str(exc), colour=t.AMBER)
             return
 
         self._set_busy(True)
-        self._set_response("Looking...", meta=f"You asked: {question}", colour=t.MUTED)
+        self._set_response("Looking…", meta=f"You asked: {question}", colour=t.MUTED)
 
         def work() -> None:
             self._events.put(("answer", assistant.ask(frame, question)))
@@ -420,7 +526,7 @@ class ChefVisionApp:
     def _show_answer(self, answer: ChefAnswer) -> None:
         self._set_busy(False)
         meta = f"You asked: {answer.question}   ·   {answer.seconds:.1f}s"
-        self._set_response(answer.text, meta=meta, colour=t.TEXT if answer.ok else t.WARN)
+        self._set_response(answer.text, meta=meta, colour=t.TEXT if answer.ok else t.AMBER)
         if answer.ok and self.speak_var.get():
             self.speaker.speak(answer.text)
 
@@ -450,24 +556,42 @@ class ChefVisionApp:
         self._update_preview()
         self.root.after(PREVIEW_INTERVAL_MS, self._tick)
 
+    def _update_badges(self, status: CameraStatus) -> None:
+        name = self.camera.camera.label if self.camera.camera else ""
+        colour = {CameraStatus.LIVE: t.GREEN, CameraStatus.DISCONNECTED: t.RED}.get(status, t.MUTED)
+        self.camera_status.configure(
+            text=f"●  {status.value}" + (f"   ·   {name}" if name else ""), text_color=colour
+        )
+
+        if self._busy:
+            badge = ("◉  FRAME SENT · ANALYSING", t.AMBER_BG, t.AMBER)
+        elif status == CameraStatus.LIVE:
+            badge = ("●  LIVE", t.RED_BG, t.RED)
+        elif status == CameraStatus.DISCONNECTED:
+            badge = ("●  OFFLINE", t.SURFACE_2, t.MUTED)
+        else:
+            badge = ("", None, None)
+        text, bg, fg = badge
+        if text:
+            self.preview_badge.configure(text=text, fg_color=bg, text_color=fg)
+            self.preview_badge.place(x=24, y=24)
+        else:
+            self.preview_badge.place_forget()
+
     def _update_preview(self) -> None:
         status = self.camera.status
-        colour = {CameraStatus.LIVE: t.OK, CameraStatus.DISCONNECTED: t.BUSY}.get(status, t.MUTED)
-        name = self.camera.camera.label if self.camera.camera else ""
-        self.camera_status.configure(
-            text=f"● {status.value}" + (f"  —  {name}" if name else ""), fg=colour
-        )
+        self._update_badges(status)
 
         frame = self.camera.latest_frame(max_age=MAX_FRAME_AGE)
         if frame is None:
             message = {
-                CameraStatus.NO_CAMERA: "No camera selected.\nPlug one in and press REFRESH CAMERAS.",
-                CameraStatus.CONNECTING: "Connecting to camera...",
-                CameraStatus.DISCONNECTED: "Camera disconnected.\nCheck the cable - reconnecting...",
-                CameraStatus.LIVE: "Waiting for picture...",
+                CameraStatus.NO_CAMERA: "No camera selected\n\nPlug one in and press Refresh cameras",
+                CameraStatus.CONNECTING: "Connecting to camera…",
+                CameraStatus.DISCONNECTED: "Camera disconnected\n\nCheck the cable — reconnecting…",
+                CameraStatus.LIVE: "Waiting for picture…",
             }[status]
             if self._refreshing and status == CameraStatus.NO_CAMERA:
-                message = "Searching for cameras..."
+                message = "Searching for cameras…"
             self._photo = None
             self.preview.configure(image="", text=message)
             return

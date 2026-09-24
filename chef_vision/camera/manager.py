@@ -136,9 +136,12 @@ class CameraManager:
                         stop.wait(0.02)
                         continue
                     failures = 0
-                    if stop.is_set():
-                        break
                     with self._lock:
+                        # Checked under the lock: select() sets `stop` before it
+                        # clears the frame, so a switched-away camera can't sneak
+                        # one last frame in.
+                        if stop.is_set():
+                            break
                         self._frame = frame
                         self._frame_time = time.monotonic()
                     self._set_status(stop, CameraStatus.LIVE)

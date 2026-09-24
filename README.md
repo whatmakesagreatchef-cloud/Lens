@@ -73,9 +73,10 @@ Tip: right-click `start_chef_vision.bat` → **Send to → Desktop (create short
 
 - Chef Vision picks the first camera it finds when it starts.
 - To use a different camera, click the **camera box** at the top of the **LIVE CAMERA** panel and pick one from the list.
-- Just plugged a camera in? Press **REFRESH CAMERAS**.
-- OBS Virtual Camera shows up in the list like any other webcam (start the virtual camera in OBS first, then press REFRESH CAMERAS).
-- The line under the preview shows the camera state: **● Live** (green) or **● Camera disconnected** (red).
+- Just plugged a camera in? Press **⟳ Refresh cameras**.
+- OBS Virtual Camera shows up in the list like any other webcam (start the virtual camera in OBS first, then press **Refresh cameras**).
+- A badge in the corner of the video shows **● LIVE**, and the line under the preview shows the camera state:
+  **● Live** (green) or **● Camera disconnected** (red).
   If a camera is unplugged, Chef Vision keeps retrying and picks it up again automatically when it comes back.
 
 ### Asking questions
@@ -84,10 +85,11 @@ Tip: right-click `start_chef_vision.bat` → **Send to → Desktop (create short
   WHAT DO YOU SEE? · CHECK MY STATION · COUNT PORTIONS · IDENTIFY INGREDIENTS · WHAT SHOULD I DO NEXT?
 - **Your own question**: type into the **ASK CHEF VISION** box (for example "Is anything obviously missing from this workstation?")
   and press **Enter** or the big orange **ASK CHEF VISION** button.
-- While a photo is being analysed, the top-right badge shows **● ANALYSING IMAGE…** in red and the camera preview gets a red border.
+- While a photo is being analysed, the top-right badge blinks **ANALYSING IMAGE** in amber, the video gets an
+  amber border with a **FRAME SENT · ANALYSING** badge, and a progress bar runs above the answer.
   Answers usually take a few seconds.
 - The answer appears under **CHEF VISION RESPONSE** and is read aloud.
-  Untick **Read answers aloud** to turn the voice off. Press **STOP SPEAKING** (or the **Esc** key) to cut it short.
+  Switch off **Read answers aloud** to turn the voice off. Press **■ Stop speaking** (or the **Esc** key) to cut it short.
 
 ### What Chef Vision will and won't do
 
@@ -99,7 +101,7 @@ cooked through or at temperature from how it looks. Always use a probe thermomet
 
 - The live preview never leaves your computer.
 - A single photo is sent to the AI **only** when you press a button or hit Enter. Nothing is uploaded continuously.
-- The red **ANALYSING IMAGE** badge is shown whenever a photo is being analysed.
+- The amber **ANALYSING IMAGE** badge is shown whenever a photo is being analysed.
 - Each question costs a small amount of API credit, roughly a cent or two with the default settings.
 
 ---
@@ -114,10 +116,10 @@ cooked through or at temperature from how it looks. Always use a probe thermomet
 | **"The Anthropic API key was rejected"** | The key was mistyped or deleted. Create a new key and paste it again, with no spaces or quote marks. |
 | **"doesn't have access to this model"** or billing errors | Add credit to your Anthropic account under **Billing**. |
 | **"Couldn't reach the AI service"** | Check the internet connection. Kitchen Wi-Fi drops are common, so just try again. |
-| **No cameras found** | Plug the webcam in, close other apps that use it (Teams, Zoom, Camera, OBS preview), then press **REFRESH CAMERAS**. |
+| **No cameras found** | Plug the webcam in, close other apps that use it (Teams, Zoom, Camera, OBS preview), then press **Refresh cameras**. |
 | Camera shows but the picture is black | Another app may be holding the camera, or the lens cover/privacy shutter is closed. Also check **Windows Settings → Privacy & security → Camera** and turn on **Let desktop apps access your camera**. |
 | Camera says **disconnected** | Check the USB cable. Chef Vision reconnects by itself when the camera comes back. Try a different USB port if it keeps dropping. |
-| No voice | Check the volume and that **Read answers aloud** is ticked. Voices are set in **Windows Settings → Time & language → Speech**. |
+| No voice | Check the volume and that the **Read answers aloud** switch is on. Voices are set in **Windows Settings → Time & language → Speech**. |
 | Answers are slow | Normal answers take about 3 to 10 seconds. `CHEF_VISION_EFFORT=low` in `.env` is the fastest setting. |
 | Anything else | Open `logs\chef_vision.log` in the Chef Vision folder. The last lines usually explain the problem. |
 
@@ -164,7 +166,7 @@ chef_vision/
     prompts.py             Chef Vision system prompt + quick actions
     chef_assistant.py      frame + question -> provider -> ChefAnswer
   speech/tts.py            Windows speech (PowerShell System.Speech), stoppable
-  ui/app.py, ui/theme.py   Tkinter window, dark kitchen theme
+  ui/app.py, ui/theme.py   CustomTkinter window, dark kitchen theme
 tests/                     automated tests (fake cameras and fake AI, no key needed)
 ```
 

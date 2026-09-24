@@ -28,15 +28,15 @@ def main() -> None:
     log = logging.getLogger("chef_vision")
 
     try:
-        import tkinter as tk
-    except ImportError:
-        print("Tkinter is missing. Reinstall Python from python.org with 'tcl/tk' ticked.")
+        import customtkinter as ctk
+    except ImportError as exc:
+        print(f"A required part is missing ({exc}). Double-click install.bat to fix it.")
         sys.exit(1)
 
     from chef_vision.camera import CameraManager, CameraRegistry
     from chef_vision.camera.webcam import WebcamProvider
     from chef_vision.speech import create_speaker
-    from chef_vision.ui.app import ChefVisionApp
+    from chef_vision.ui.app import ChefVisionApp, configure_appearance
     from chef_vision.vision import create_provider
 
     settings = Settings.from_env()
@@ -47,7 +47,8 @@ def main() -> None:
     camera = CameraManager(registry.create_source)
     speaker = create_speaker(enabled=settings.speak, rate=settings.speech_rate)
 
-    root = tk.Tk()
+    configure_appearance()
+    root = ctk.CTk()
     ChefVisionApp(root, settings, registry, camera, speaker, create_provider)
     root.mainloop()
 

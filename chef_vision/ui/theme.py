@@ -1,24 +1,36 @@
-"""Colours and fonts for the dark, kitchen-friendly look."""
+"""Colours, sizes and fonts for the dark, kitchen-friendly look."""
 
-BG = "#111418"
-PANEL = "#1b2027"
-PANEL_LIGHT = "#262d36"
-TEXT = "#f2f4f7"
-MUTED = "#9aa4b2"
-ACCENT = "#f59e0b"        # amber: main action
-ACCENT_ACTIVE = "#fbbf24"
-QUICK = "#2563eb"         # blue: quick actions
-QUICK_ACTIVE = "#3b82f6"
-OK = "#22c55e"
-BUSY = "#ef4444"
-WARN = "#f59e0b"
+import customtkinter as ctk
 
-FONT = "Segoe UI"
-TITLE_FONT = (FONT, 26, "bold")
-HEADING_FONT = (FONT, 15, "bold")
-BODY_FONT = (FONT, 14)
-BUTTON_FONT = (FONT, 14, "bold")
-BIG_BUTTON_FONT = (FONT, 20, "bold")
-ENTRY_FONT = (FONT, 17)
-RESPONSE_FONT = (FONT, 19)
-STATUS_FONT = (FONT, 14, "bold")
+# Surfaces, darkest to lightest
+BG = "#0B0E12"
+SURFACE = "#14181E"        # cards
+SURFACE_2 = "#1C2129"      # buttons, inputs
+SURFACE_3 = "#262C36"      # hover
+BORDER = "#232933"
+PREVIEW_BG = "#050608"
+
+TEXT = "#F3F4F6"
+MUTED = "#8B95A5"
+SUBTLE = "#5B6472"
+
+ACCENT = "#F5A524"         # amber: main action
+ACCENT_HOVER = "#FFB84D"
+ON_ACCENT = "#1A1204"
+
+GREEN = "#34D399"
+GREEN_BG = "#0E2A20"
+RED = "#F87171"
+RED_BG = "#3A1518"
+AMBER = "#FBBF24"
+AMBER_BG = "#3A2A0C"
+
+RADIUS = 16
+RADIUS_SMALL = 12
+PAD = 18
+
+FAMILY = "Segoe UI"
+
+
+def font(size: int, weight: str = "normal") -> ctk.CTkFont:
+    return ctk.CTkFont(family=FAMILY, size=size, weight=weight)
